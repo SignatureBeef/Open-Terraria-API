@@ -41,15 +41,14 @@ void HardModeTileUpdates(MonoModder modder)
     var tileType = (tile.FieldType as ArrayType).ElementType;
     var csr = modder.GetILCursor(() => Terraria.WorldGen.hardUpdateWorld(0, 0));
 
-    var targets = csr.Body.Instructions.Where(ins =>
-        //(instruction.Operand is FieldReference fieldRef) && fieldRef.FullName == tile.FullName
+    var typeTargets = csr.Body.Instructions.Where(ins =>
         ins.OpCode == OpCodes.Stfld
         && ins.Operand is FieldReference fieldRef
         && fieldRef.DeclaringType.FullName == tileType.FullName
         && fieldRef.Name == "type"
     ).ToArray();
 
-    foreach (var match in targets)
+    foreach (var match in typeTargets)
     {
         csr.Goto(match);
 
@@ -89,6 +88,19 @@ void HardModeTileUpdates(MonoModder modder)
         csr.EmitDelegate(OTAPI.Hooks.WorldGen.InvokeHardmodeTileUpdate);
         csr.Emit(OpCodes.Brfalse_S, continueBranch);
     }
+
+    var conversionMethods = csr.Body.Instructions.Where(ins =>
+        ins.OpCode == OpCodes.Call
+        && ins.Operand is MethodReference methodRef
+        && methodRef.DeclaringType.FullName == csr.Body.Method.DeclaringType.FullName
+        && methodRef.Name == "Convert"
+    ).ToArray();
+    var callback = modder.GetMethodDefinition(() => OTAPI.Hooks.WorldGen.InvokeHardmodeTileConversion(0, 0, 0, true, true));
+
+    foreach (var method in conversionMethods)
+    {
+        method.Operand = callback;
+    }
 }
 
 namespace OTAPI
@@ -97,6 +109,39 @@ namespace OTAPI
     {
         public static partial class WorldGen
         {
+#if TerrariaServer_1458_OrAbove
+            public class HardmodeTileConversionEventArgs : EventArgs
+            {
+                public HookResult? Result { get; set; }
+
+                public int X { get; set; }
+                public int Y { get; set; }
+                public int Type { get; set; }
+                public bool Tiles { get; set; }
+                public bool Walls { get; set; }
+            }
+            public static event EventHandler<HardmodeTileConversionEventArgs> HardmodeTileConversion;
+
+            public static void InvokeHardmodeTileConversion(int x, int y, int type, bool tiles = true, bool walls = true)
+            {
+                HardmodeTileConversionEventArgs args = new()
+                {
+                    X = x,
+                    Y = y,
+                    Type = type,
+                    Tiles = tiles,
+                    Walls = walls
+                };
+
+                HardmodeTileConversion?.Invoke(null, args);
+
+                if (args.Result == HookResult.Cancel)
+                    return;
+
+                Terraria.WorldGen.Convert(args.X, args.Y, args.Type, args.Tiles, args.Walls);
+            }
+#endif
+
             public class HardmodeTileUpdateEventArgs : EventArgs
             {
                 public HookResult? Result { get; set; }
@@ -105,6 +150,10 @@ namespace OTAPI
                 public int Y { get; set; }
                 public int Type { get; set; }
             }
+
+#if TerrariaServer_1458_OrAbove
+            [Obsolete("Use HardmodeTileConversion instead.")]
+#endif
             public static event EventHandler<HardmodeTileUpdateEventArgs> HardmodeTileUpdate;
 
             public static bool InvokeHardmodeTileUpdate(int x, int y, ushort type)
