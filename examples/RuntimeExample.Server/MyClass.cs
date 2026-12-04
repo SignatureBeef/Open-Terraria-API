@@ -46,5 +46,6 @@ public static class Hooks
     {
         Console.WriteLine($"[RuntimeExample Server] Greet player: {args.plr}");
         args.OriginalMethod(args.plr);
+        args.ContinueExecution = false;
     }
 }
