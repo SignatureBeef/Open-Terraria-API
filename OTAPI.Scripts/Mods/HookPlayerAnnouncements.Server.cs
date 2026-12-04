@@ -38,12 +38,16 @@ using Terraria.Localization;
 [MonoMod.MonoModIgnore]
 void HookPlayerAnnouncements(ModFwModder modder)
 {
-#if tModLoader_V1_4
+#if TerrariaServer_1460_OrAbove
+    var syncConnected = modder.GetReference(() => Terraria.NetMessage.SyncConnectedPlayer(0));
+    var syncDisconnected = modder.GetReference(() => Terraria.NetMessage.SyncDisconnectedPlayer(0));
+#elif tModLoader_V1_4
     var mth = modder.Module.GetType("Terraria.NetMessage").Methods.Single(m => m.Name == "SyncOnePlayer");
     var syncOne = modder.GetReference(mth);
 #else
     var syncOne = modder.GetReference(() => Terraria.NetMessage.SyncOnePlayer(0, 0, 0));
 #endif
+
     var broadcast = modder.GetReference(() => Terraria.Chat.ChatHelper.BroadcastChatMessage(null, default, 0));
     var callback = modder.GetMethodDefinition(() => OTAPI.Hooks.NetMessage.InvokePlayerAnnounce(null, default, 0, 0, 0, 0));
 
@@ -51,17 +55,34 @@ void HookPlayerAnnouncements(ModFwModder modder)
     {
         if (instr.Operand is MethodReference mref
             && mref.FullName == broadcast.FullName
+#if TerrariaServer_1460_OrAbove
+            && (body.Method.FullName == syncConnected.FullName || body.Method.FullName == syncDisconnected.FullName)
+#else
             && body.Method.FullName == syncOne.FullName
+#endif
         )
         {
+            var il = body.GetILProcessor();
+
             foreach (var prm in body.Method.Parameters)
-                body.GetILProcessor().InsertBefore(instr, Instruction.Create(OpCodes.Ldarg, prm));
+                il.InsertBefore(instr, Instruction.Create(OpCodes.Ldarg, prm));
             instr.Operand = callback;
 
+#if TerrariaServer_1460_OrAbove
+            // no longer has to/from passed down, but we can infer to all (-1), and from ply.
+            il.InsertBefore(instr, Instruction.Create(OpCodes.Ldc_I4_M1));
+            il.InsertBefore(instr, Instruction.Create(OpCodes.Ldarg_0));
+
+            // the callback is a boolean, so if it returns false we need to jump to after the console write
+            var consoleWrite = instr.Next(i => i.OpCode == OpCodes.Call && i.Operand is MethodReference mr && mr.Name == "WriteLine");
+            var afterConsoleWrite = consoleWrite.Next;
+            il.InsertAfter(instr, Instruction.Create(OpCodes.Brfalse, afterConsoleWrite));
+#else
             if (!(instr.Next.Operand is FieldReference fieldref && fieldref.Name == "dedServ"))
                 throw new Exception("Expected to replace dedServ calls with the player announce hook.");
 
-            body.GetILProcessor().Remove(instr.Next); // no need for this dedServ check
+            il.Remove(instr.Next); // no need for this dedServ check
+#endif
         }
     };
 }
@@ -92,7 +113,7 @@ namespace OTAPI
                 public int ExcludedPlayer { get; set; }
                 public int Plr { get; set; }
                 public int ToWho { get; set; }
-                public int FromWh { get; set; }
+                public int FromWho { get; set; }
 
                 public PlayerAnnounceEventArgs(NetworkText text) => Text = text;
             }
@@ -106,7 +127,7 @@ namespace OTAPI
                     ExcludedPlayer = excludedPlayer,
                     Plr = plr,
                     ToWho = toWho,
-                    FromWh = fromWho,
+                    FromWho = fromWho,
                 };
                 PlayerAnnounce?.Invoke(null, args);
 
