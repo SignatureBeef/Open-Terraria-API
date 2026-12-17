@@ -38,7 +38,6 @@ public class NugetPackageBuilder
 
     public string PackageName { get; set; }
     public string NuspecPath { get; set; }
-    public List<(string Source, string Target)> NativeFiles { get; } = new();
 
     public NugetPackageBuilder(string packageName, string nuspecPath)
     {
@@ -65,6 +64,7 @@ public class NugetPackageBuilder
             (steamworks.Name, Version: steamworks.Version.ToString()),
             (newtonsoft.Name, Version: GetNugetVersionFromAssembly<Newtonsoft.Json.JsonConverter>().Split('+')[0]),
             (Name: "System.IO.Packaging", Version: GetNugetVersionFromAssembly<System.IO.Packaging.ZipPackage>().Split('+')[0]),
+            (Name: "GNSWrapper.Native", Version: "1.0.1"),
         };
 
         var xml_dependency = String.Join("", dependencies.Select(dep => $"\n\t    <dependency id=\"{dep.Name}\" version=\"{dep.Version}\" />"));
@@ -90,12 +90,6 @@ public class NugetPackageBuilder
                 packageBuilder.AddFiles(AppContext.BaseDirectory, "OTAPI.dll", dest);
                 packageBuilder.AddFiles(AppContext.BaseDirectory, "OTAPI.Runtime.dll", dest);
                 packageBuilder.AddFiles(AppContext.BaseDirectory, "OpenNAT.dll", dest);
-            }
-
-            foreach (var (source, target) in NativeFiles)
-            {
-                if (File.Exists(source))
-                    packageBuilder.AddFiles(Path.GetDirectoryName(source), Path.GetFileName(source), target);
             }
 
             var output = Path.Combine(AppContext.BaseDirectory, PackageName);
